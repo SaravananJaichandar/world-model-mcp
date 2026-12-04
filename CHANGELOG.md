@@ -4,6 +4,13 @@ Full version history for `world-model-mcp` from v0.7.0 onward.
 
 For the current release, install instructions, and positioning, see [README.md](README.md).
 
+## What's new in v0.16.7
+
+Bug fix release for the tamper-evident audit log. No new MCP tools, no schema changes, existing chains keep verifying.
+
+- **An audit append no longer carries on without the write lock.** If `BEGIN IMMEDIATE` failed (another writer held audit.db past SQLite's busy timeout), 0.16.6 continued without the lock, read a stale sequence number and failed with "UNIQUE constraint failed: tamper_evident_log.seq" after the event itself was already stored. The append now raises at once instead.
+- **Audit appends in one process take turns.** Writes sent at the same time no longer queue on SQLite's lock, so a slow epoch close no longer pushes another write past the busy timeout.
+
 ## What's new in v0.16.6
 
 Security maintenance release. No new MCP tools, no schema changes, existing manifests keep verifying.

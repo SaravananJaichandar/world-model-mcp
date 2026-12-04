@@ -5,6 +5,7 @@ Implements temporal fact storage, entity resolution, and relationship tracking.
 """
 
 import aiosqlite
+import asyncio
 import json
 import os
 import re
@@ -90,6 +91,11 @@ class KnowledgeGraph:
         # chain as agent writes. Table lives in its own DB file for the
         # same per-entity isolation reasons events / decisions do.
         self.annotations_db = self.db_path / "annotations.db"
+
+        # One audit append at a time in this process (v0.16.7): writers
+        # sent together otherwise queue on audit.db's SQLite write lock,
+        # and one that waits past the busy timeout fails its append.
+        self._audit_lock = asyncio.Lock()
 
         # Query cache with TTL (seconds)
         self._cache: Dict[str, Tuple[float, Any]] = {}
@@ -181,7 +187,8 @@ class KnowledgeGraph:
         the root with the on-disk HybridSigner (creating fresh keys on
         first close), and persists the epoch row. Everything happens in a
         single connection so the append + epoch close either both persist
-        or neither does.
+        or neither does. Appends in one process take turns on
+        `self._audit_lock`, so they never wait on each other's SQLite lock.
 
         Called AFTER the primary write commits. If this raises, the primary
         write has already persisted — the caller sees the exception and can
@@ -198,7 +205,7 @@ class KnowledgeGraph:
 
         from . import tamper_evident
 
-        async with aiosqlite.connect(self.audit_db) as db:
+        async with self._audit_lock, aiosqlite.connect(self.audit_db) as db:
             await tamper_evident.append_entry(db, kind, row_id, payload)
             # Check-on-append epoch close. Time-based close is a v0.14
             # addition; v0.13 is size-based only. The threshold is

@@ -268,18 +268,13 @@ async def append_entry(
     # SELECT + INSERT run inside a single write transaction that no
     # other writer can interleave against. The caller's commit finalizes.
     #
-    # A no-op if the connection is already in a write transaction (some
-    # test paths); catch the "cannot start a transaction within a
-    # transaction" error and proceed. The outer transaction already
-    # gives us the serialization we need.
-    try:
+    # Skipped only if the connection is already in a transaction (some
+    # test paths): the outer transaction gives the same serialization.
+    # Any other failure to take the lock (SQLITE_BUSY after the busy
+    # timeout) raises: carrying on without the lock reads a stale
+    # MAX(seq) and fails on a taken seq, or forks the chain (v0.16.7).
+    if not db.in_transaction:
         await db.execute("BEGIN IMMEDIATE")
-    except Exception:
-        # Already in a transaction — outer BEGIN gives us equivalent
-        # serialization. Or an unusual driver state — either way we
-        # keep going because the SELECT + INSERT below still run under
-        # SOME transaction on this connection.
-        pass
 
     # Fetch last entry_hash for the prev_hash chain.
     cursor = await db.execute(
